@@ -1,0 +1,238 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage[hidelinks]{hyperref}
+
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}[lemma]{Theorem}
+
+\title{Exact Repair Preserves Selection Order}
+\author{Vladimir Kulanov}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We formalize a discrete-time model in which each candidate has a
+natural-number load. At each step, mutation adds to the load and repair
+subtracts from it using truncated subtraction. If repair equals mutation
+at every step, a candidate's load remains equal to its initial value.
+Consequently, under a fixed capacity, the weak fitness comparison between
+any two exactly repaired candidates is identical to their initial
+comparison. The Lean~4 formalization proves load invariance by induction
+and derives comparison invariance by rewriting both loads.
+\end{abstract}
+
+\section{Introduction and Motivation}
+
+A selection rule that compares candidates by fitness depends on how their
+loads evolve and how those loads are converted into fitness scores. This
+paper considers an idealized setting in which repair compensates exactly
+for each mutational increment within the same time step. The question is
+whether two candidates can change their relative fitness when they start
+at different loads and follow different mutation schedules, provided each
+candidate's own repair schedule matches its mutation schedule.
+
+Natural-number subtraction introduces a boundary into the model. A
+repair larger than the load available at a step reduces the next load to
+zero. Likewise, a load at or above capacity yields zero fitness. We
+prove the comparison result directly from load invariance, so it applies
+at these boundaries and includes initial fitness ties.
+
+\section{Mathematical Model and Definitions}
+
+Let $\mathbb{N}=\{0,1,2,\ldots\}$. For $x,y\in\mathbb{N}$, write
+$x\mathbin{\dotminus}y=\max\{x-y,0\}$, where the difference on the
+right is taken in $\mathbb{Z}$. This is Lean's subtraction on
+\texttt{Nat}.
+
+For mutation and repair schedules $m,r\colon\mathbb{N}\to\mathbb{N}$ and
+initial load $a\in\mathbb{N}$, define the load $L_{m,r,a}$ recursively by
+$$
+L_{m,r,a}(0)=a,\qquad
+L_{m,r,a}(t+1)=\bigl(L_{m,r,a}(t)+m(t)\bigr)\mathbin{\dotminus}r(t).
+$$
+The update first adds the mutational increment and then subtracts the
+repair amount. A schedule pair satisfies \emph{exact repair} if
+$r(k)=m(k)$ for every $k\in\mathbb{N}$.
+
+For capacity $C\in\mathbb{N}$, define fitness at load $\ell$ by
+$F_C(\ell)=C\mathbin{\dotminus}\ell$. The weak selection comparison used
+in the formal statement is $F_C(\ell_1)\le F_C(\ell_2)$. It compares
+scores and can tie distinct loads, so on loads it defines a total
+preorder.
+
+\section{Main Theorem and Proof Sketch}
+
+\begin{lemma}[Load invariance under exact repair]
+If $r(k)=m(k)$ for all $k\in\mathbb{N}$, then $L_{m,r,a}(t)=a$ for
+every $t\in\mathbb{N}$.
+\end{lemma}
+
+\begin{proof}
+Induct on $t$. At $t=0$, the equality is the initial condition.
+Suppose $L_{m,r,a}(t)=a$. Substituting this equality and
+$r(t)=m(t)$ into the update gives
+$$
+L_{m,r,a}(t+1)=(a+m(t))\mathbin{\dotminus}m(t)=a.
+$$
+The last equality follows from addition and subtraction in
+$\mathbb{Z}$ and the fact that $a\ge 0$, so truncation leaves the
+difference equal to $a$.
+\end{proof}
+
+\begin{theorem}[Preservation of selection order]
+Let $C,a,b,t\in\mathbb{N}$, and let
+$m_a,r_a,m_b,r_b\colon\mathbb{N}\to\mathbb{N}$. Suppose
+$r_a(k)=m_a(k)$ and $r_b(k)=m_b(k)$ for all $k\in\mathbb{N}$. Then
+$$
+F_C\bigl(L_{m_a,r_a,a}(t)\bigr)
+\le F_C\bigl(L_{m_b,r_b,b}(t)\bigr)
+\quad\Longleftrightarrow\quad
+F_C(a)\le F_C(b).
+$$
+\end{theorem}
+
+\begin{proof}
+Apply the lemma separately to the two candidates. Their loads at time
+$t$ are $a$ and $b$, respectively. After substitution the two
+propositions in the biconditional are identical.
+\end{proof}
+
+Each candidate's score is individually invariant. Hence strict score
+comparisons and ties are also preserved. The proof uses no monotonicity
+property of fitness. The same substitution argument works for any
+fixed function of load followed by a fixed binary relation on its
+outputs.
+
+\section{Formalization Architecture in Lean 4}
+
+The file \texttt{Proof.lean} contains two definitions and two theorems.
+The definition \texttt{loadAt} recurses structurally on time, and
+\texttt{fitness} uses natural-number subtraction. The proof of
+\texttt{exactRepairPreservesLoad} introduces the time variable and then
+performs induction. The zero case closes by definitional equality with
+\texttt{rfl}. In the successor case, \texttt{simp} unfolds the
+successor equation, uses the induction hypothesis and the pointwise
+repair equality, and simplifies the resulting natural-number
+cancellation. The proof of
+\texttt{exactRepairPreservesSelectionOrder} uses \texttt{rw} to
+substitute each instance of load invariance. Lean checks the resulting
+proof terms in its kernel \cite{lean4,tpi}.
+
+\begin{verbatim}
+def loadAt (mutation repair : Nat -> Nat) (initial : Nat) :
+    Nat -> Nat
+  | 0 => initial
+  | t + 1 => loadAt mutation repair initial t + mutation t - repair t
+
+def fitness (capacity load : Nat) : Nat := capacity - load
+
+theorem exactRepairPreservesLoad
+    (mutation repair : Nat -> Nat) (initial : Nat)
+    (h : forall t, repair t = mutation t) :
+    forall t, loadAt mutation repair initial t = initial := by
+  intro t
+  induction t with
+  | zero => rfl
+  | succ t ih => simp [loadAt, ih, h t]
+
+theorem exactRepairPreservesSelectionOrder
+    (capacity a b t : Nat) (ma ra mb rb : Nat -> Nat)
+    (ha : forall k, ra k = ma k) (hb : forall k, rb k = mb k) :
+    (fitness capacity (loadAt ma ra a t) <=
+       fitness capacity (loadAt mb rb b t)) <->
+    fitness capacity a <= fitness capacity b := by
+  rw [exactRepairPreservesLoad ma ra a ha t,
+      exactRepairPreservesLoad mb rb b hb t]
+\end{verbatim}
+
+\section{Examples and Limitations}
+
+\paragraph{Different schedules.}
+Let $C=10$, $a=3$, and $b=7$. Take $m_a(k)=r_a(k)=k+1$ and
+$m_b(k)=r_b(k)=2$ for all $k$. The candidates retain scores $7$ and
+$3$ at every time. Thus the comparison with the second candidate on
+the left is always true, and the reverse comparison is always false.
+
+\paragraph{Ties at capacity.}
+Let $C=5$, $a=5$, and $b=8$. Under exact repair the loads remain
+different, while both scores remain zero. Both directions of the weak
+comparison hold at every time.
+
+\paragraph{Failure when repair is delayed.}
+Let $C=10$, $a=2$, and $b=4$. During the first step, take
+$m_a(0)=3$, $r_a(0)=0$, and $m_b(0)=r_b(0)=0$. The loads at time
+$1$ are $5$ and $4$. The initial comparison $8\le 6$ is false,
+whereas $5\le 6$ at time $1$ is true. Setting $m_a(1)=0$ and
+$r_a(1)=3$ restores the first load at time $2$. Equal cumulative
+mutation and repair at time $2$ therefore permits a reversal at an
+intermediate observation time.
+
+\paragraph{Scope of the assumptions.}
+For a comparison at time $t$, equality of the schedules at indices
+$k<t$ suffices by the same induction. The Lean statement assumes
+equality at every index so it can be applied at any observation time.
+The schedules are deterministic functions, and capacity is the same at
+the initial and later comparisons. The theorem concerns scores derived
+from load and makes no empirical claim about mutation, repair, or
+selection in a biological population.
+
+\section{Verification and Reproducibility}
+
+Place the listing in \texttt{Proof.lean} at the root of a Lean~4
+project. Record the exact Lean release in \texttt{lean-toolchain}
+and include \texttt{Proof} as a default Lake build target. For a minimal
+project, the following \texttt{lakefile.toml} places the module in that
+target \cite{lake}.
+\begin{verbatim}
+name = "exact_repair"
+defaultTargets = ["Proof"]
+
+[[lean_lib]]
+name = "Proof"
+\end{verbatim}
+From the project root, run
+\begin{verbatim}
+lake build
+\end{verbatim}
+The supplied Lean source contains zero \texttt{sorry} placeholders.
+For a check of the compiled declarations' axiom dependencies, place
+the following commands in a separate file named \texttt{Audit.lean}.
+\begin{verbatim}
+import Proof
+
+#print axioms exactRepairPreservesLoad
+#print axioms exactRepairPreservesSelectionOrder
+\end{verbatim}
+After the build, run \verb|lake env lean Audit.lean|. The audit should
+complete without either declaration listing \texttt{sorryAx}. These
+commands specify the verification procedure. No build or audit run is
+reported here.
+
+\begin{thebibliography}{9}
+
+\bibitem{lean4}
+Leonardo de Moura and Sebastian Ullrich.
+\newblock The Lean 4 Theorem Prover and Programming Language.
+\newblock In \emph{Automated Deduction -- CADE 28},
+Lecture Notes in Computer Science, vol.~12699, pp.~625--635.
+Springer, 2021.
+\newblock \url{https://doi.org/10.1007/978-3-030-79876-5_37}.
+
+\bibitem{tpi}
+Jeremy Avigad, Leonardo de Moura, Soonho Kong, and Sebastian Ullrich.
+\newblock \emph{Theorem Proving in Lean 4}.
+\newblock Online book.
+\newblock \url{https://lean-lang.org/theorem_proving_in_lean4/}.
+
+\bibitem{lake}
+Lean Language Developers.
+\newblock Lake.
+\newblock In \emph{The Lean Language Reference}.
+\newblock \url{https://lean-lang.org/doc/reference/latest/Build-Tools-and-Distribution/Lake/}.
+
+\end{thebibliography}
+
+\end{document}
